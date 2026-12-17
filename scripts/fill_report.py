@@ -390,13 +390,22 @@ def ticks(top):
     return step * math.ceil(t / step), step
 
 
-def gridlines(top, step, y, right):
+def axis_labels(top, step):
+    return [f"{i * step:,.0f}" if step >= 1 else "%g" % round(i * step, 4) for i in range(int(round(top / step)) + 1)]
+
+
+def axis_left(top, step):
+    """Where a plot with a y axis starts: clear of its widest label, set in 10px mono at 6px a character."""
+    return max(LEFT, 6 + 6 * max(len(t) for t in axis_labels(top, step)))
+
+
+def gridlines(top, step, y, left, right):
     out = []
-    for i in range(int(round(top / step)) + 1):
+    for i, t in enumerate(axis_labels(top, step)):
         v = i * step
         out.append('        <line class="%s" x1="%d" y1="%.1f" x2="%d" y2="%.1f"/><text class="axis" x="%d" y="%.1f" '
-                   'text-anchor="end">%s</text>' % ("gridline" if i else "baseline", LEFT, y(v), right, y(v), LEFT - 6,
-                                                    y(v) + 3.5, f"{v:,.0f}" if step >= 1 else "%g" % round(v, 4)))
+                   'text-anchor="end">%s</text>' % ("gridline" if i else "baseline", left, y(v), right, y(v), left - 6,
+                                                    y(v) + 3.5, t))
     return out
 
 
@@ -414,11 +423,12 @@ def stack_chart(d):
     """Monthly use stacked by category, the total over each column and each category's share beside the
     latest. Segments sit 2px apart, the top one rounded."""
     right, top, n = 520, 30, len(d["months"])
-    slot = (right - LEFT) / n
-    w = min(40, slot * 0.5)
-    C = [LEFT + slot * (i + 0.5) for i in range(n)]
     totals = [sum(s["use"][i] for s in d["series"]) for i in range(n)]
     hi, step = ticks(max(totals))
+    left = axis_left(hi, step)
+    slot = (right - left) / n
+    w = min(40, slot * 0.5)
+    C = [left + slot * (i + 0.5) for i in range(n)]
     y = lambda v: BASELINE - v / hi * (BASELINE - top)
     cls = ["cat-other" if s.get("other") else "cat-%d" % k for k, s in enumerate(d["series"], 1)]
     out, sub = [], []
@@ -426,7 +436,7 @@ def stack_chart(d):
         out.append('        <rect class="todate" x="%.1f" y="%d" width="%.1f" height="%d" rx="3"/>'
                    % (C[-1] - slot / 2, top, slot, BASELINE - top))
         sub.append((n - 1, "to date"))
-    out += gridlines(hi, step, y, right)
+    out += gridlines(hi, step, y, left, right)
     for i in range(n):
         x, base, mids = C[i] - w / 2, 0.0, []
         segs = [(k, s["use"][i]) for k, s in enumerate(d["series"]) if s["use"][i] > 0]
@@ -469,7 +479,8 @@ def week_chart(d):
     now, before, top = d["now"], d["before"], 30
     hi, step = ticks(max(v for v in now + before if v is not None))
     y = lambda v: BASELINE - v / hi * (BASELINE - top)
-    x = lambda h: LEFT + (RIGHT - LEFT) * h / (len(now) - 1)
+    left = axis_left(hi, step)
+    x = lambda h: left + (RIGHT - left) * h / (len(now) - 1)
     out = ['        <rect class="workhours" x="%.1f" y="%d" width="%.1f" height="%d"/>'
            % (x(i * 24 + b[0]), top, x(i * 24 + b[1]) - x(i * 24 + b[0]), BASELINE - top) for i, b in enumerate(d["bands"]) if b]
 
@@ -484,7 +495,7 @@ def week_chart(d):
     for r in runs(before):
         out.append('        <path class="bar-benchmark" d="M%.1f,%d %s L%.1f,%d Z"/>' % (
             r[0][0], BASELINE, " ".join("L%.1f,%.1f" % p for p in r), r[-1][0], BASELINE))
-    out += gridlines(hi, step, y, RIGHT)
+    out += gridlines(hi, step, y, left, RIGHT)
     for r in runs(now):
         out.append('        <polyline class="series-line" points="%s"/>' % " ".join("%.1f,%.1f" % p for p in r))
     v, i = max((v, i) for i, v in enumerate(now) if v is not None)
