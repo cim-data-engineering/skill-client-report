@@ -37,7 +37,7 @@ Work in one directory, `report/` below.
    - **Portfolio**: save the client's `search_sites` pages as `report/sites.json`, `report/sites-2.json` and on, or the one `search_sites(site_ids:[...])` response for sites named one by one, and call `who_am_i`
 2. **Plan**: `python3 scripts/report.py plan report --site report/site.json --author "<who_am_i user_name>" --sections <names>`, the names comma-separated with no spaces (`--sections equipment-health,run-hours`) and left off for the full report. It fixes the windows and prints every call the sections need, each with the file under `report/peak/` its response is saved as. Planning a folder again on the same issue date keeps each saved response whose call is unchanged and clears the rest; a new issue date clears them all
    - **Portfolio**: `python3 scripts/report.py plan report --sites report/sites.json [report/sites-2.json ...] --client "<name>" --author "<who_am_i user_name>"`, with `--client-logo <file>` for a supplied logo and `--site-ids <id> ...` to keep only some sites. It keeps the active sites and splits each call across the sites a tool takes at once
-3. **Fetch**: make every printed call in one parallel batch, exactly as printed; a portfolio plan can print a hundred, so send those in batches of about twenty. Save each response the plan lists to save as its file, an offloaded one by copying the file you were handed, an inline one written exactly as returned. The calls marked read, never saved, are the key win candidate pulls: read them where they come back and never save them, since they carry what people wrote on the tickets. Then `python3 scripts/report.py next report`, and make whatever it prints the same way until it says there are no more calls
+3. **Fetch**: make every printed call in one parallel batch, exactly as printed; a portfolio plan can print a hundred, so send those in batches of about twenty. Save each response the plan lists to save as its file, an offloaded one by copying the file you were handed, an inline one written exactly as returned. The calls marked read, never saved, are the key win candidate pulls: read them where they come back and never save them, since they carry what people wrote on the tickets. Then `python3 scripts/report.py next report`, and make whatever it prints the same way until it says there are no more calls. Where it asks something first, ask the user before making them
    - A call that fails with a 5xx or a timeout is made again exactly as printed; if it keeps failing, stop and say which call and what it returned. After a dropped PEAK connection, `next` lists the calls still unsaved; if the server does not come back, say so and stop, since everything saved keeps
    - `next` reads every saved response back first, and stops on one that does not parse, holds PEAK's error instead of data, holds more or fewer rows than its pagination says, or carries a site outside the report: save that one again from the tool's output. `report.py verify report` runs the same check alone
 4. **Bundle**: `python3 scripts/report.py bundle report` writes every figure into `report/data.json`, prints anything to say in chat at hand-over, then the next step
@@ -49,7 +49,7 @@ Work in one directory, `report/` below.
 
 ### Single-site
 
-Ask before fetching anything, with one `AskUserQuestion` call and one multi-select question, header "Sections": "Which sections should the report cover from last quarter?" The four options are the whole list:
+Ask before fetching anything, with one `AskUserQuestion` call and two multi-select questions. The first, header "Sections": "Which sections should the report cover from last quarter?", its four options the first four rows below. The second, header "Consumption": "Which use should the report show, month by month against a year earlier?", options Electricity, Water and Neither:
 
 | Choice | `--sections` name | Folder under `references/single-site/` | Adds |
 | --- | --- | --- | --- |
@@ -57,13 +57,15 @@ Ask before fetching anything, with one `AskUserQuestion` call and one multi-sele
 | Indoor environment | `indoor-environment` | `indoor-environment/` | the thermal comfort row, comfort by level, the six month comfort trend |
 | Actions and key wins | `actions-and-wins` | `actions-and-wins/` | the faults resolved row with verified recovery, six months of raised vs resolved, who closed the work, and the key wins: repairs made plus live work the owner should see |
 | Equipment run hours | `run-hours` | `run-hours/` | when each unit of plant ran across the latest full Monday-to-Sunday week, against the site's working hours |
+| Electricity | `electricity` | `energy-and-water/` | the site's electricity by month against a year earlier, by category where PEAK holds virtual meters, and by the hour across the last week |
+| Water | `water` | `energy-and-water/` | the site's water by month against a year earlier, by category where PEAK holds virtual meters |
 
-Actions and key wins is one choice with two references, `alerts-resolved.md` and `key-wins.md`, which share their pulls. `overview/` is the part every report carries: the masthead, the analytics overview, and the operational impact and notes band frames.
+Actions and key wins is one choice with two references, `alerts-resolved.md` and `key-wins.md`, which share their pulls. Electricity and Water are two choices with one reference, `energy-and-water.md`, which shows the ones picked. `overview/` is the part every report carries: the masthead, the analytics overview, and the operational impact and notes band frames.
 
 - Everything is in by default: a dismissed prompt or an unanswered question gets the full report
 - Skip the prompt when the invocation names the sections ("/client-report Skyline Tower: equipment health and key wins only"), and state the resolved list in your reply instead
 - A section that is out is never fetched, and leaves behind no empty section, header, link or note. The scripts handle the parts they know about; check the wins yourself
-- Four things can come up empty after the fetch: equipment health or indoor environment when PEAK holds no score for the site in the quarter, Actions and key wins when nothing was resolved, Key wins alone when no win qualifies, and run hours when no unit has the metadata listed for its type. The scripts leave the section out and print why; say so in chat, not on the page
+- Five things can come up empty after the fetch: equipment health or indoor environment when PEAK holds no score for the site in the quarter, Actions and key wins when nothing was resolved, Key wins alone when no win qualifies, run hours when no unit has the metadata listed for its type, and electricity or water when no meter is marked reportable or its meters hold no use. The scripts leave the section out and print why; say so in chat, not on the page
 - Where only the masthead and the analytics overview survive, say so before handing the file over rather than shipping it as a review
 
 **Automatic:** `sustainability-ratings`, a card per NABERS energy, indoor environment and water rating and its history. `report.py plan` adds it to every report and its script leaves it out when PEAK holds no current rating. Never offer it, and say nothing about it in chat.
@@ -89,15 +91,15 @@ Never asks which sections to include. Every section is planned and fetched, and 
 
 Each reference owns its section: what it shows, its rules, calls, notes band items, anchor and chat lines. It names what it hands on and takes by the figure, never by the section at the other end, and cites only `DESIGN.md` component names. Placement, figure flow and build order live here and in the registry at the top of `scripts/report.py`; a section builds after every section whose figures it takes. Every equipment and rule count and every equipment health score leaves out the BACER, equipment type 105 (`SYS-BACER`), the device that reads the building's BMS into PEAK rather than building plant. Every other type counts, the system ones such as the meters included.
 
-**Single-site page:** page one holds the masthead, the analytics overview and operational impact; then sustainability ratings, the equipment health and indoor environment snapshots, their monthly trends, equipment run hours, monthly alerts and the actions leaderboard, key wins, and the notes band. A section that is out leaves no gap. Impact rows run equipment health score, thermal comfort, automated checks, labour cost avoided, faults resolved; notes run in page order, the reporting window last.
+**Single-site page:** page one holds the masthead, the analytics overview and operational impact; then sustainability ratings, energy and water, the equipment health and indoor environment snapshots, their monthly trends, equipment run hours, monthly alerts and the actions leaderboard, key wins, and the notes band. A section that is out leaves no gap. Impact rows run equipment health score, thermal comfort, automated checks, labour cost avoided, faults resolved; notes run in page order, the reporting window last.
 
 | Figure | Handed on by | Taken by |
 | --- | --- | --- |
 | Site facts: name, photo, building size, currency | the overview, before any section builds | every section |
-| Impact rows and notes band items | equipment health, indoor environment, alerts resolved; run hours a note | the overview's frames |
+| Impact rows and notes band items | equipment health, indoor environment, alerts resolved; run hours and energy and water a note | the overview's frames |
 | Scored equipment and rules | equipment health, at plan time | the analytics overview |
 | Thermal zones that scored | indoor environment, at plan time | the analytics overview |
-| Partial figures over a month to date | equipment health, alerts resolved | the reporting window note |
+| Partial figures over a month to date | equipment health, alerts resolved, energy and water | the reporting window note |
 | First month kept and go-live | equipment health, indoor environment | the masthead reporting period |
 | Trend start: the first month kept | equipment health, indoor environment | the raised vs resolved chart's first month |
 | Nothing resolved | alerts resolved | key wins, which drops with it |
@@ -117,8 +119,8 @@ Each reference owns its section: what it shows, its rules, calls, notes band ite
 
 `report.py plan` fixes every window, and every PEAK date filter reads in each site's own time zone.
 
-- **Single-site**: the **quarter** is the three complete months before the issue date's month, which the snapshots show column for column; the **6 month window** is the six complete months ending there, which the trends draw. Once more than a week of the issue month has passed, the **month to date** joins both as their last month and the reporting period runs to the issue date: its scores stand as rates, and its volumes run short, which the reporting window note says
-- Every bound is a month boundary, the month to date fetched to the first of the next month, since equipment health scores are stored pre-aggregated by month
+- **Single-site**: the **quarter** is the three complete months before the issue date's month, which the snapshots show column for column; the **6 month window** is the six complete months ending there, which the trends draw. Once more than a week of the issue month has passed, the **month to date** joins both as their last month and the reporting period runs to the issue date: its scores stand as rates, and its volumes run short, which the reporting window note says. Energy and water sets the 6 month window against the same days a year earlier
+- Every bound is a month boundary, the month to date fetched to the first of the next month, since equipment health scores are stored pre-aggregated by month. Meter readings alone run to the issue date, and a year earlier a day past it, since PEAK stamps each at the end of its period
 - **Portfolio**: the **issue date** is the earliest local date across the sites; the **leaderboard month**, the last complete month before it, names the report; the **quarter** is the three complete months ending on it. Every ranking moves against **last month's board**: the month before, or the quarter a month earlier. **Key wins** cover the 90 days to the issue date. **Open P1-2 actions** are open at the issue date, the backlog drawn at the eleven month ends before, from the month the first P1-2 action was raised. Nothing covers a part month
 - Built on the 1st, the portfolio's scores may not have settled: `report.py plan` says so, and the build goes again from the 2nd before it is sent
 

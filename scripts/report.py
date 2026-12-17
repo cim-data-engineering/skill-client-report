@@ -17,8 +17,8 @@ plan    Fixes the report's windows from today in site time and prints every call
         active sites in those search_sites pages, with every section.
 next    Checks every printed call was saved and reads back as a PEAK response, then
         prints the follow-up calls the responses call for (paging, a single-level
-        site's zones, run hours history, key win evidence once wins.json exists), or
-        says there are none.
+        site's zones, run hours and meter history, key win evidence once wins.json
+        exists), or says there are none.
 verify  Reads back every saved response: each must parse as a PEAK response, hold
         the rows its pagination says it should, and name only the report's sites.
         A response copied by hand that lost or mistyped rows shows up here.
@@ -49,11 +49,13 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import peak_io as io  # noqa: E402
 
-# The four choices the section prompt offers, and the report sections each one turns on.
+# The choices the section prompt offers, and the report sections each one turns on.
 OPTIONS = {"equipment-health": ("Equipment health", ["equipment-health"]),
            "indoor-environment": ("Indoor environment", ["indoor-environment"]),
            "actions-and-wins": ("Actions and key wins", ["alerts-resolved", "key-wins"]),
-           "run-hours": ("Equipment run hours", ["run-hours"])}
+           "run-hours": ("Equipment run hours", ["run-hours"]),
+           "electricity": ("Electricity", ["energy-and-water"]),
+           "water": ("Water", ["energy-and-water"])}
 # report section -> (folder under references/, module in its scripts/)
 MODULES = {"overview": ("single-site/overview", "overview"),
            "equipment-health": ("single-site/equipment-health", "equipment_health"),
@@ -61,9 +63,10 @@ MODULES = {"overview": ("single-site/overview", "overview"),
            "alerts-resolved": ("single-site/actions-and-wins", "alerts_resolved"),
            "key-wins": ("single-site/actions-and-wins", "key_wins"),
            "run-hours": ("single-site/run-hours", "run_hours"),
-           "sustainability-ratings": ("single-site/sustainability-ratings", "sustainability_ratings")}
-ORDER = ["sustainability-ratings", "equipment-health", "indoor-environment", "alerts-resolved", "key-wins",
-         "run-hours"]
+           "sustainability-ratings": ("single-site/sustainability-ratings", "sustainability_ratings"),
+           "energy-and-water": ("single-site/energy-and-water", "energy_and_water")}
+ORDER = ["sustainability-ratings", "energy-and-water", "equipment-health", "indoor-environment", "alerts-resolved",
+         "key-wins", "run-hours"]
 # Sections the prompt never offers. Every report fetches them, and each drops itself
 # when the site has nothing to show.
 AUTO = ["sustainability-ratings"]
@@ -99,7 +102,8 @@ IMPACT_ORDER = ["equipment-health-score", "thermal-comfort", "automated-checks",
 #   shown_sites         {site ids} each section shows data for: the masthead's Sites count; portfolio only
 # A section that has nothing to show returns {"drop": True}; the report drops it under its registry name.
 # A figure the plan needs, before anything is fetched, a module names in HANDS_ON: plan.json
-# lists them as handed_on.
+# lists them as handed_on. A section with something for the user to settle before its follow-up calls
+# are made returns it from confirm(ctx, work), and next prints it above them.
 
 # The portfolio report: every section, no prompt. Each drops itself when PEAK has nothing
 # for it. PORTFOLIO_ORDER is the build order.
@@ -227,7 +231,7 @@ def cmd_plan(a):
     root = os.path.abspath(a.dir)
     os.makedirs(os.path.join(root, "peak"), exist_ok=True)
     ctx = dict(io.windows(today), mode="single-site", site=site, author=a.author,
-               sections=[s for s in ORDER if s in sections], dir=root,
+               sections=[s for s in ORDER if s in sections], picked=picked, meter_groups=a.meter_groups, dir=root,
                site_file=os.path.relpath(os.path.abspath(a.site), root), hours=a.hours, brand=brand())
     ctx["handed_on"] = sorted({f for s in ctx["sections"] for f in getattr(module(s), "HANDS_ON", [])})
     calls = write_plan(root, ctx, [c for s in active(ctx) for c in module(s).calls(ctx)])
@@ -417,6 +421,10 @@ def cmd_next(a):
     folders(work.root, new)
     read = [c for c in new if c.get("read")]
     new = [c for c in new if not c.get("read")]
+    for s in active(work.ctx):
+        ask = getattr(module(s, mode), "confirm", lambda *_: None)(work.ctx, work)
+        if ask:
+            print(ask + "\n")
     if new:
         print("%s more, in one parallel batch, each exactly as printed. %s Then run next again.\n"
               % (io.plural(len(new), "call"), PORTFOLIO_SAVE % a.dir if mode == "portfolio" else save_rule(a.dir)))
@@ -694,6 +702,11 @@ def fill_portfolio(a, work):
         sys.exit(r.returncode)
 
 
+def meter_ids(text):
+    """--meter-groups: the virtual meters' ids with commas between, or none for no split."""
+    return [] if text == "none" else [int(i) for i in text.split(",")]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -710,6 +723,8 @@ def main():
     p.add_argument("--sections", help="comma-separated: %s, or all (default)" % ", ".join(OPTIONS))
     p.add_argument("--today", help="issue date, YYYY-MM-DD in site time (default: today)")
     p.add_argument("--hours", help='run hours against these working hours, e.g. "Mon-Fri 08:00-18:00"')
+    p.add_argument("--meter-groups", type=meter_ids, metavar="ID,ID",
+                   help="split electricity and water by these virtual meters, or none (default: confirmed in next)")
     p.set_defaults(func=cmd_plan)
     for name, func in (("next", cmd_next), ("verify", cmd_verify), ("bundle", cmd_bundle)):
         q = sub.add_parser(name)

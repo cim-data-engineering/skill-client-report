@@ -9,7 +9,7 @@ shoutout, the wins and their photos, the platform links and every masthead
 slot. The wins are written by the model and passed in through the bundle;
 nothing in this file invents prose.
 """
-import argparse, base64, html, io, json, os, re, subprocess, sys, tempfile
+import argparse, base64, html, io, json, math, os, re, subprocess, sys, tempfile
 from datetime import date
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -254,7 +254,8 @@ def line_chart(d):
 
 
 def grouped_bar(d):
-    """A month to date sits in a tinted column: its bars count only the days so far."""
+    """A month to date sits in a tinted column: its bars count only the days so far. A month in `part`
+    says so under its label, and one series alone stands centred over its month."""
     months, to_date = d["months"], d["to_date"]
     a, b = d["a"], d["b"]
     # Compact labels keep long values from colliding; the bundle may supply its own.
@@ -272,9 +273,11 @@ def grouped_bar(d):
     C = xs(len(months))
     step = (C[1] - C[0]) if len(C) > 1 else 110
     w = min(30, step * 0.27)
+    ca, cb = d.get("classes", ("bar-primary", "bar-benchmark"))
+    solo = all(v is None for v in a)
     for k in range(len(months)):
-        for x0, val, mx, cls in ((C[k] - w - 3, a[k], amax, "bar-primary"),
-                                 (C[k] + 3, b[k], bmax, "bar-benchmark")):
+        for x0, val, mx, cls in ((C[k] - w - 3, a[k], amax, ca),
+                                 (C[k] - w / 2 if solo else C[k] + 3, b[k], bmax, cb)):
             if val is None:
                 continue
             t = BASELINE - (val / mx) * H
@@ -283,11 +286,15 @@ def grouped_bar(d):
                        % (cls, x0, BASELINE, t, x0, t - 4, x0 + 4, t - 4, x1 - 4, x1, t - 4, x1, t, BASELINE))
     out.append('      <line class="baseline" x1="%d" y1="%d" x2="%d" y2="%d"/>' % (LEFT, BASELINE, RIGHT, BASELINE))
     for k in range(len(months)):
+        xa, xb = C[k] - w / 2 - 3, C[k] if solo else C[k] + w / 2 + 3
         if a[k] is None or b[k] is None:
+            for x, v, mx, lab in ((xa, a[k], amax, la[k]), (xb, b[k], bmax, lb[k])):
+                if v is not None:
+                    out.append('      <text class="val" x="%d" y="%.1f" text-anchor="middle">%s</text>'
+                               % (x, BASELINE - (v / mx) * H - 8, lab))
             continue
         ta = BASELINE - (a[k] / amax) * H
         tb = BASELINE - (b[k] / bmax) * H
-        xa, xb = C[k] - w / 2 - 3, C[k] + w / 2 + 3
         # two labels side by side at one height read as one figure, so a close pair moves apart
         gap = (xb - xa) - (text_w(la[k]) + text_w(lb[k])) / 2
         if gap < 6 and abs(ta - tb) < 12:
@@ -298,6 +305,7 @@ def grouped_bar(d):
     out += ['      <text class="axis" x="%d" y="216" text-anchor="middle">%s</text>' % (x, m)
             for x, m in zip(xs(len(months)), months)]
     band, sub = to_date_marks(months, to_date)
+    sub += ['      <text class="axis-sub" x="%d" y="228" text-anchor="middle">part</text>' % C[k] for k in d.get("part", [])]
     return ('<svg viewBox="0 0 682 236" role="img" aria-label="%s">\n%s\n    </svg>'
             % (html.escape(d["alt"]), "\n".join(band + out + sub)))
 
@@ -371,6 +379,159 @@ def rating_chart(c):
     return ('  <div class="chartblock">\n    <h3 class="charttitle">%s</h3>\n    <div class="chart">\n'
             '      <svg viewBox="0 0 682 %d" role="img" aria-label="%s">\n%s\n      </svg>\n    </div>\n  </div>'
             % (c["name"], h, html.escape(c["alt"]), "\n".join(out)))
+
+
+# ── energy and water ────────────────────────────────────────────────────────
+def ticks(top):
+    """(axis top, step): the smallest round step that clears the tallest figure in five gridlines or fewer."""
+    t = max(top, 1e-9) * 1.02
+    mag = 10 ** math.floor(math.log10(t / 5))
+    step = next(m * mag for m in (1, 2, 2.5, 5, 10) if math.ceil(t / (m * mag)) <= 5)
+    return step * math.ceil(t / step), step
+
+
+def gridlines(top, step, y, right):
+    out = []
+    for i in range(int(round(top / step)) + 1):
+        v = i * step
+        out.append('        <line class="%s" x1="%d" y1="%.1f" x2="%d" y2="%.1f"/><text class="axis" x="%d" y="%.1f" '
+                   'text-anchor="end">%s</text>' % ("gridline" if i else "baseline", LEFT, y(v), right, y(v), LEFT - 6,
+                                                    y(v) + 3.5, f"{v:,.0f}" if step >= 1 else "%g" % round(v, 4)))
+    return out
+
+
+def shares(vals):
+    """Whole percentages that add up to 100."""
+    whole = sum(vals) or 1
+    exact = [v / whole * 100 for v in vals]
+    out = [math.floor(x) for x in exact]
+    for i in sorted(range(len(vals)), key=lambda i: out[i] - exact[i])[:100 - sum(out)]:
+        out[i] += 1
+    return out
+
+
+def stack_chart(d):
+    """Monthly use stacked by category, the total over each column and each category's share beside the
+    latest. Segments sit 2px apart, the top one rounded."""
+    right, top, n = 520, 30, len(d["months"])
+    slot = (right - LEFT) / n
+    w = min(40, slot * 0.5)
+    C = [LEFT + slot * (i + 0.5) for i in range(n)]
+    totals = [sum(s["use"][i] for s in d["series"]) for i in range(n)]
+    hi, step = ticks(max(totals))
+    y = lambda v: BASELINE - v / hi * (BASELINE - top)
+    cls = ["cat-other" if s.get("other") else "cat-%d" % k for k, s in enumerate(d["series"], 1)]
+    out, sub = [], []
+    if d["to_date"]:
+        out.append('        <rect class="todate" x="%.1f" y="%d" width="%.1f" height="%d" rx="3"/>'
+                   % (C[-1] - slot / 2, top, slot, BASELINE - top))
+        sub.append((n - 1, "to date"))
+    out += gridlines(hi, step, y, right)
+    for i in range(n):
+        x, base, mids = C[i] - w / 2, 0.0, []
+        segs = [(k, s["use"][i]) for k, s in enumerate(d["series"]) if s["use"][i] > 0]
+        for j, (k, v) in enumerate(segs):
+            y0, y1 = y(base) - (2 if j else 0), y(base + v)
+            base += v
+            if y0 - y1 > 0.5:
+                r = min(4, y0 - y1) if j == len(segs) - 1 else 0
+                out.append('        <path class="%s" d="M%.1f,%.1f V%.1f Q%.1f,%.1f %.1f,%.1f H%.1f Q%.1f,%.1f %.1f,%.1f V%.1f Z"/>'
+                           % (cls[k], x, y0, y1 + r, x, y1, x + r, y1, x + w - r, x + w, y1, x + w, y1 + r, y0))
+            mids.append((k, (y0 + y1) / 2))
+        if segs:
+            out.append('        <text class="val" x="%.1f" y="%.1f" text-anchor="middle">%s</text>'
+                       % (C[i], y(base) - 7, f"{totals[i]:,.{d['dp']}f}"))
+    out += ['        <text class="axis" x="%.1f" y="216" text-anchor="middle">%s</text>' % (x, m) for x, m in zip(C, d["months"])]
+    sub += [(k, "part") for k in d["part"]]
+    out += ['        <text class="axis-sub" x="%.1f" y="228" text-anchor="middle">%s</text>' % (C[k], t) for k, t in sub]
+    if mids:                                # the latest column's shares, spread so no two names touch
+        pct = shares([d["series"][k]["use"][-1] for k, _ in mids])
+        at, low = [], BASELINE - 2
+        for _, m in mids:                   # from the baseline up
+            at.append(min(m + 3.5, low))
+            low = at[-1] - 14
+        lift = max(0, top + 4 - at[-1])
+        for (k, m), yy, p in zip(mids, at, pct):
+            out.append('        <path class="leader" d="M%.1f,%.1f L%.1f,%.1f"/>' % (C[-1] + w / 2 + 3, m, right + 4, yy + lift - 3.5))
+            out.append('        <text class="share" x="%d" y="%.1f"><tspan class="val">%d%%</tspan> %s</text>'
+                       % (right + 8, yy + lift, p, html.escape(clip(d["series"][k]["name"], 20), quote=False)))
+    return ('<svg viewBox="0 0 682 236" role="img" aria-label="%s">\n%s\n      </svg>'
+            % (html.escape(d["alt"]), "\n".join(out)))
+
+
+def clip(text, n):
+    return text if len(text) <= n else text[:n - 1].rstrip() + "\u2026"
+
+
+def week_chart(d):
+    """Seven days hour by hour as a line over the seven days before as an area, on the working hours of
+    each day. An hour with no reading breaks both."""
+    now, before, top = d["now"], d["before"], 30
+    hi, step = ticks(max(v for v in now + before if v is not None))
+    y = lambda v: BASELINE - v / hi * (BASELINE - top)
+    x = lambda h: LEFT + (RIGHT - LEFT) * h / (len(now) - 1)
+    out = ['        <rect class="workhours" x="%.1f" y="%d" width="%.1f" height="%d"/>'
+           % (x(i * 24 + b[0]), top, x(i * 24 + b[1]) - x(i * 24 + b[0]), BASELINE - top) for i, b in enumerate(d["bands"]) if b]
+
+    def runs(vals):
+        run = []
+        for i, v in enumerate(vals + [None]):
+            if v is not None:
+                run.append((x(i), y(v)))
+            elif run:
+                yield run
+                run = []
+    for r in runs(before):
+        out.append('        <path class="bar-benchmark" d="M%.1f,%d %s L%.1f,%d Z"/>' % (
+            r[0][0], BASELINE, " ".join("L%.1f,%.1f" % p for p in r), r[-1][0], BASELINE))
+    out += gridlines(hi, step, y, RIGHT)
+    for r in runs(now):
+        out.append('        <polyline class="series-line" points="%s"/>' % " ".join("%.1f,%.1f" % p for p in r))
+    v, i = max((v, i) for i, v in enumerate(now) if v is not None)
+    end = x(i) > RIGHT - 80
+    out.append('        <circle cx="%.1f" cy="%.1f" r="4.5" class="pt"/>' % (x(i), y(v)))
+    out.append('        <text class="val" x="%.1f" y="%.1f" text-anchor="%s">%s %s peak</text>'
+               % (x(i) + (-8 if end else 8), y(v) - 6, "end" if end else "start", f"{v:,.0f}", d["unit"]))
+    out += ['        <text class="axis" x="%.1f" y="216" text-anchor="middle">%s</text>' % (x(k * 24 + 12), t)
+            for k, t in enumerate(d["days"])]
+    return ('<svg viewBox="0 0 682 236" role="img" aria-label="%s">\n%s\n      </svg>'
+            % (html.escape(d["alt"]), "\n".join(out)))
+
+
+def usage_cards(cards):
+    """A card per utility: the latest full month, then its change from the month before. A move is grey
+    both ways: a month's use turns on its weather and its length as much as on the plant."""
+    out = []
+    for c in cards:
+        d = c.get("delta")
+        chip = "" if not d else ('<div class="nbsub"><span class="delta neu">%s</span></div>' % (
+            "No change from %s" % d["from"] if d["dir"] == "flat" else
+            "%s %s from %s" % ("&uarr; Up" if d["dir"] == "up" else "&darr; Down", d["amount"], d["from"])))
+        out.append('    <div class="stat"><p class="k">%s</p><p class="n">%s <span>%s</span></p>%s<p class="nbexp">%s</p></div>'
+                   % (c["name"], c["fig"], c["unit"], chip, c["sub"]))
+    return '  <div class="nbgrid usegrid">\n' + "\n".join(out) + "\n  </div>"
+
+
+def usage_block(c):
+    """One chart under its title: the legend with the unit it is drawn in, its note, and its PEAK link."""
+    draw = {"bars": lambda: grouped_bar(dict(c, scale="shared", classes=("bar-benchmark", "bar-primary"))),
+            "stack": lambda: stack_chart(c), "week": lambda: week_chart(c)}[c["kind"]]
+    keys = c.get("legend") or [["sw-cat-other" if s.get("other") else "sw-cat-%d" % k, s["name"]]
+                               for k, s in enumerate(c["series"], 1)]
+    legend = "".join('<span><span class="sw %s"></span>%s</span>' % (k, html.escape(t, quote=False)) for k, t in keys)
+    note = '    <p class="chartnote">%s</p>\n' % html.escape(c["note"], quote=False) if c.get("note") else ""
+    return ('  <div class="chartblock">\n    <h3 class="charttitle">%s</h3>\n    <div class="legend">%s<span>%s</span></div>\n'
+            '    <div class="chart">\n      %s\n    </div>\n%s'
+            '    <p class="chartsource">Source: <a href="%s">PEAK meters</a></p>\n  </div>'
+            % (c["title"], legend, c["unit"], draw(), note, href(c["link"])))
+
+
+def fill_usage(s, usage):
+    """The scaffold's sample energy and water cards and charts swapped for the site's own."""
+    i = s.index('<div class="usage"')
+    j = s.index("<!-- /usage -->", i) + len("<!-- /usage -->")
+    body = ([usage_cards(usage["cards"])] if usage["cards"] else []) + [usage_block(c) for c in usage["charts"]]
+    return s[:i] + '<div class="usage">\n' + "\n".join(body) + "\n  </div>" + s[j:]
 
 
 def swap_svg(s, after, svg):
@@ -721,6 +882,8 @@ def main():
     s = fill_charts(s, D)
     if "ratings" in D:
         s = fill_ratings(s, D["ratings"])
+    if "usage" in D:
+        s = fill_usage(s, D["usage"])
     if D.get("leaderboard"):
         s = fill_leaderboard(s, D["leaderboard"])
         s = fill_shoutout(s, D.get("shoutout"))

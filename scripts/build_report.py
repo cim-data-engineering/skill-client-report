@@ -26,6 +26,7 @@ REF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "
 ALWAYS = ["shell", "masthead", "analytics-overview", "close"]
 SECTION_PARTS = {
     "sustainability-ratings": ["sustainability-ratings"],
+    "energy-and-water": ["energy-and-water"],
     "equipment-health": ["equipment-health-snapshot", "monthly-equipment-health"],
     "indoor-environment": ["indoor-environment-snapshot", "monthly-thermal-comfort"],
     "alerts-resolved": ["monthly-alerts", "actions-leaderboard"],
@@ -35,7 +36,7 @@ SECTION_PARTS = {
 # Parts that render for any of several sections. Operational impact is a frame
 # around rows the sections own, so it only stands if one of them is in.
 ROW_SECTIONS = ["equipment-health", "indoor-environment", "alerts-resolved"]
-PART_IF = {"operational-impact": ROW_SECTIONS, "notes": ROW_SECTIONS + ["run-hours"]}
+PART_IF = {"operational-impact": ROW_SECTIONS, "notes": ROW_SECTIONS + ["run-hours", "energy-and-water"]}
 # The portfolio report's scaffold and its part maps. Every section is in unless it
 # dropped itself, and no part depends on another section.
 PORTFOLIO = {"ref": os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "portfolio-report.html"),
@@ -245,6 +246,10 @@ def cmd_check(args):
     # So are the sustainability ratings sample cards and charts; the fill draws the real ones.
     if 'data-sample="ratings"' in text:
         errors.append("sample sustainability ratings still in the report — fill them from the bundle's ratings")
+
+    # And the energy and water sample.
+    if 'data-sample="usage"' in text:
+        errors.append("sample energy and water charts still in the report — fill them from the bundle's usage")
 
     # So is the shoutout button; the fill swaps in the leader's, or none.
     if 'data-sample="shoutout"' in text:
